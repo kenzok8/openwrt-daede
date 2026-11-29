@@ -9,6 +9,7 @@
 'require view.daede.backend as backend';
 'require view.daede.clash-converter as clashConverter';
 'require view.daede.daed-session as daedSession';
+'require view.daede.presets as presets';
 'require view.daede.styles as styles';
 
 const FETCHER = '/usr/share/luci-app-daede/fetch-clash-yaml.sh';
@@ -30,14 +31,16 @@ function decodeHexChunks(chunks) {
 
 function fetchYaml(url, userAgent) {
 	let token = '';
+	let userinfo = '';
 	return fs.exec(FETCHER, [ url, userAgent, 'handle' ]).then(function(res) {
 		if (!res || res.code !== 0)
 			throw new Error((res && (res.stderr || res.stdout)) || _('Fetch failed'));
-		const match = String(res.stdout || '').trim().match(/^([A-Za-z0-9]+)\t(\d+)$/);
-		if (!match)
+		const parts = String(res.stdout || '').trim().split('\t');
+		if (parts.length < 2 || !/^[A-Za-z0-9]+$/.test(parts[0]) || !/^\d+$/.test(parts[1]))
 			throw new Error(_('Fetcher returned an invalid response'));
-		token = match[1];
-		const chunks = Math.ceil(Number(match[2]) / FETCH_CHUNK_BYTES);
+		token = parts[0];
+		userinfo = parts[2] || '';
+		const chunks = Math.ceil(Number(parts[1]) / FETCH_CHUNK_BYTES);
 		const values = [];
 		let chain = Promise.resolve();
 		for (let index = 0; index < chunks; index++) {
@@ -49,7 +52,7 @@ function fetchYaml(url, userAgent) {
 				});
 			});
 		}
-		return chain.then(function() { return decodeHexChunks(values); });
+		return chain.then(function() { return { text: decodeHexChunks(values), userinfo: userinfo }; });
 	}).finally(function() {
 		if (token)
 			fs.exec(FETCHER, [ 'cleanup', token ]).catch(function() {});
@@ -219,16 +222,19 @@ function writeAirportRecord(existing, record) {
 	return sid;
 }
 
-function looksLikeBase64Subscription(text) {
-	const value = String(text || '').replace(/\s+/g, '');
-	if (!value || !/^[A-Za-z0-9+/_=-]+$/.test(value))
-		return false;
-	try {
-		const decoded = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
-		return /(?:ss|ssr|vmess|vless|trojan|tuic|hysteria2|hy2|anytls):\/\//i.test(decoded);
-	} catch (e) {
-		return false;
-	}
+function formatQuotaBytes(bytes) {
+	if (!bytes || bytes <= 0) return '0 B';
+	const units = [ 'B', 'KB', 'MB', 'GB', 'TB' ];
+	let v = bytes, idx = 0;
+	while (v >= 1024 && idx < units.length - 1) { v /= 1024; idx++; }
+	return v.toFixed(idx >= 2 ? 2 : 0) + ' ' + units[idx];
+}
+
+function formatExpireDate(epoch) {
+	if (!epoch || epoch <= 0) return '';
+	const d = new Date(epoch * 1000);
+	if (isNaN(d.getTime())) return '';
+	return d.toISOString().slice(0, 10);
 }
 
 return view.extend({
@@ -248,25 +254,41 @@ return view.extend({
 		const state = {
 			results: [],
 			ignoredInfo: 0,
+			excludedCount: 0,
+			format: '',
+			userinfo: null,
+			rawText: '',
+			rawSource: '',
+			rawDefaultName: '',
 			filter: '',
+			regionFilter: '',
+			excludeRegex: '',
 			sourceHash: '',
 			sourceName: '',
 			selectedAirportId: '',
 			target: data.ctx.installed[data.ctx.name] ? data.ctx.name : (data.ctx.installed.dae ? 'dae' : 'daed')
 		};
 
-		const urlInput = E('input', { 'class': 'dd-conv-url', 'placeholder': 'https://example.com/clash.yaml', 'autocomplete': 'off' });
+		const urlInput = E('input', { 'class': 'dd-conv-url', 'placeholder': 'https://example.com/sub', 'autocomplete': 'off' });
 		const uaSelect = E('select', { 'class': 'dd-conv-ua', 'title': _('Subscription User-Agent') }, [
 			E('option', { 'value': 'auto' }, _('Auto User-Agent (recommended)')),
-			E('option', { 'value': 'ClashMeta' }, 'ClashMeta'),
-			E('option', { 'value': 'clash-verge/v2.4.2' }, 'clash-verge/v2.4.2'),
-			E('option', { 'value': 'ClashForWindows/0.20.39' }, 'ClashForWindows/0.20.39'),
+			E('option', { 'value': 'clash.meta' }, 'clash.meta'),
+			E('option', { 'value': 'sing-box' }, 'sing-box'),
+			E('option', { 'value': 'v2rayN/6.45' }, 'v2rayN/6.45'),
+			E('option', { 'value': 'Shadowrocket/2024' }, 'Shadowrocket/2024'),
+			E('option', { 'value': 'dae' }, 'dae'),
 			E('option', { 'value': 'Clash' }, 'Clash'),
 			E('option', { 'value': 'browser' }, _('Browser User-Agent'))
 		]);
-		const yamlInput = E('textarea', { 'class': 'dd-conv-yaml', 'placeholder': _('Or paste Clash YAML here'), 'spellcheck': 'false' });
+		const yamlInput = E('textarea', { 'class': 'dd-conv-yaml', 'placeholder': _('Or paste Clash YAML / Sing-box JSON / Base64 / share links here'), 'spellcheck': 'false' });
 		const parseUrl = E('button', { 'class': 'cbi-button cbi-button-action' }, _('Fetch and parse'));
-		const parsePaste = E('button', { 'class': 'cbi-button' }, _('Parse pasted YAML'));
+		const parsePaste = E('button', { 'class': 'cbi-button' }, _('Parse pasted content'));
+		const regionSelect = E('select', { 'class': 'dd-conv-region', 'title': _('Filter by region') },
+			[ E('option', { 'value': '' }, _('All regions')) ]
+				.concat(presets.REGIONS.map(function(r) { return E('option', { 'value': r.code }, r.label); }))
+				.concat([ E('option', { 'value': 'OTHER' }, _('Other')) ])
+		);
+		const excludeInput = E('input', { 'class': 'dd-conv-exclude', 'placeholder': _('Exclude regex (e.g. 官网|倍率)') });
 		const filterInput = E('input', { 'class': 'dd-conv-filter', 'placeholder': _('Filter name or protocol') });
 		const selectNew = E('button', { 'class': 'cbi-button' }, _('Select compatible new nodes'));
 		const clearSelection = E('button', { 'class': 'cbi-button' }, _('Clear selection'));
@@ -276,6 +298,7 @@ return view.extend({
 		const importTitle = E('h4', { 'class': 'dd-card-title' });
 		const airportNameLabel = E('label');
 		const summary = E('div', { 'class': 'dd-conv-summary' });
+		const quotaBar = E('div', { 'class': 'dd-conv-quota', 'style': 'display:none' });
 		const groupSummary = E('div', { 'class': 'dd-conv-group-summary' });
 		const sourceStatus = E('div', { 'class': 'dd-conv-status' }, '');
 		const importStatus = E('div', { 'class': 'dd-conv-status' }, '');
@@ -375,12 +398,40 @@ return view.extend({
 			importButton.disabled = count === 0 || !validName;
 		};
 
+		const renderQuota = function() {
+			while (quotaBar.firstChild) quotaBar.removeChild(quotaBar.firstChild);
+			const info = state.userinfo;
+			if (!info || (!info.total && !info.expire)) {
+				quotaBar.style.display = 'none';
+				return;
+			}
+			const used = (info.upload || 0) + (info.download || 0);
+			const total = info.total || 0;
+			const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+			const parts = [];
+			if (total > 0)
+				parts.push(_('Traffic: %s / %s (%d%%)').format(formatQuotaBytes(used), formatQuotaBytes(total), pct));
+			const exp = formatExpireDate(info.expire);
+			if (exp)
+				parts.push(_('Expires: %s').format(exp));
+			quotaBar.appendChild(E('div', { 'class': 'dd-conv-quota-text' }, parts.join(' · ')));
+			if (total > 0) {
+				quotaBar.appendChild(E('div', { 'class': 'dd-conv-quota-track' }, [
+					E('div', { 'class': 'dd-conv-quota-fill' + (pct >= 90 ? ' is-warn' : ''), 'style': 'width:' + pct + '%' })
+				]));
+			}
+			quotaBar.style.display = '';
+		};
+
 		const renderResults = function() {
 			while (resultBody.firstChild)
 				resultBody.removeChild(resultBody.firstChild);
 
 			const filter = state.filter.toLowerCase();
+			const region = state.regionFilter;
 			const shown = state.results.filter(function(item) {
+				if (region && item.region !== region)
+					return false;
 				return !filter || item.name.toLowerCase().indexOf(filter) >= 0 || item.type.toLowerCase().indexOf(filter) >= 0;
 			});
 
@@ -407,62 +458,73 @@ return view.extend({
 					resultClass = 'good';
 				}
 
+				const regionTag = item.region && item.region !== 'OTHER'
+					? E('span', { 'class': 'dd-conv-region-tag' }, item.region)
+					: '';
+
 				resultBody.appendChild(E('div', { 'class': 'dd-conv-result' }, [
 					checkbox,
-					E('span', { 'class': 'dd-conv-name', 'title': item.name }, item.name),
+					E('span', { 'class': 'dd-conv-name', 'title': item.name }, [ regionTag, item.name ]),
 					E('span', { 'class': 'dd-conv-proto' }, item.type.toUpperCase()),
 					E('span', { 'class': 'dd-conv-result-state ' + resultClass, 'title': resultText }, resultText)
 				]));
 			});
 			if (!shown.length)
-				resultBody.appendChild(E('div', { 'class': 'dd-conv-empty' }, _('No nodes to preview yet. Fetch or paste Clash YAML above.')));
+				resultBody.appendChild(E('div', { 'class': 'dd-conv-empty' }, _('No nodes to preview yet. Fetch or paste a subscription above.')));
 
+			renderQuota();
 			updateResultSummary();
 		};
 
 		const clearPreview = function() {
 			state.results = [];
 			state.ignoredInfo = 0;
+			state.excludedCount = 0;
+			state.format = '';
+			state.userinfo = null;
+			state.rawText = '';
 			renderResults();
 		};
 
-		const acceptYaml = function(text, sourceValue, defaultName) {
-			let documentValue;
+		const parseCurrentText = function(text, sourceValue, defaultName, userinfoRaw) {
+			let parsed;
 			try {
-				documentValue = data.yaml.load(text);
+				parsed = clashConverter.parseSubscription(text, data.yaml.load, {
+					excludeRegex: state.excludeRegex
+				});
 			} catch (e) {
-				clearPreview();
-				setSourceStatus(_('YAML parse failed: %s').format(e.message || e), 'err');
-				return Promise.resolve();
-			}
-			if (!documentValue || !Array.isArray(documentValue.proxies) || documentValue.proxies.length === 0) {
-				clearPreview();
-				setSourceStatus(looksLikeBase64Subscription(text)
-					? _('The server returned a Base64/share-link subscription, not Clash YAML. Try another subscription User-Agent or add the URL directly as a native subscription.')
-					: _('No top-level proxies list was found'), 'err');
+				state.results = [];
+				state.ignoredInfo = 0;
+				state.excludedCount = 0;
+				renderResults();
+				setSourceStatus(_('Parse failed: %s').format(e.message || e), 'err');
 				return Promise.resolve();
 			}
 
-			const proxies = documentValue.proxies.filter(function(node) {
-				return !clashConverter.isMetadataProxy(node);
-			});
-			state.ignoredInfo = documentValue.proxies.length - proxies.length;
-			state.results = clashConverter.convertProxies(proxies).map(function(item) {
+			state.rawText = text;
+			state.rawSource = sourceValue || text;
+			state.rawDefaultName = defaultName || '';
+			state.format = parsed.format;
+			if (userinfoRaw !== undefined)
+				state.userinfo = clashConverter.parseUserInfoHeader(userinfoRaw);
+			state.ignoredInfo = parsed.ignoredInfo + parsed.excludedCount;
+			state.excludedCount = parsed.excludedCount;
+			state.results = parsed.results.map(function(item) {
 				item.selected = item.ok;
 				item.duplicate = false;
+				item.region = presets.detectRegion(item.name);
 				return item;
 			});
 			if (state.target === 'dae')
 				classifyDaeDuplicates();
+			const formatLabels = { clash: 'Clash YAML', singbox: 'Sing-box JSON', base64: 'Base64', uri: _('Share links') };
+			const fmtLabel = formatLabels[parsed.format] || parsed.format;
 			setSourceStatus(state.results.some(function(item) { return item.ok; })
-				? _('Conversion preview is ready')
+				? _('Conversion preview is ready (%s)').format(fmtLabel)
 				: _('Conversion completed, but no supported nodes were found'), state.results.some(function(item) { return item.ok; }) ? 'ok' : 'err');
 			renderResults();
 			return airportSync.hashSource(sourceValue || text).then(function(hash) {
 				state.sourceHash = hash;
-				// Pre-fill a name the third step accepts for the chosen backend,
-				// so a URL hostname like sub.example.com doesn't land as an invalid
-				// dae group name that the user has to fix by hand.
 				const safeDefault = airportSync.sanitizeGroupName(defaultName || '', state.target);
 				const matched = airportSync.matchAirport(airportRecords(), {
 					backend: state.target,
@@ -486,8 +548,8 @@ return view.extend({
 			parseUrl.disabled = true;
 			clearPreview();
 			setSourceStatus(_('Fetching subscription…'));
-			fetchYaml(value, uaSelect.value).then(function(text) {
-				return acceptYaml(text, value, airportSync.deriveAirportName(value));
+			fetchYaml(value, uaSelect.value).then(function(fetched) {
+				return parseCurrentText(fetched.text, value, airportSync.deriveAirportName(value), fetched.userinfo);
 			}).catch(function(e) {
 				clearPreview();
 				setSourceStatus(_('Fetch failed: %s').format(String(e.message || e).trim()), 'err');
@@ -498,19 +560,32 @@ return view.extend({
 			const value = yamlInput.value.trim();
 			if (!value) {
 				clearPreview();
-				setSourceStatus(_('Paste Clash YAML first'), 'err');
+				setSourceStatus(_('Paste subscription content first'), 'err');
 				return;
 			}
-			acceptYaml(value, value, airportSync.nextPastedName(airportRecords().map(function(record) { return record.name; })))
+			parseCurrentText(value, value, airportSync.nextPastedName(airportRecords().map(function(record) { return record.name; })), '')
 				.catch(function(e) {
 					clearPreview();
-					setSourceStatus(_('YAML parse failed: %s').format(e.message || e), 'err');
+					setSourceStatus(_('Parse failed: %s').format(e.message || e), 'err');
 				});
 		});
 
 		filterInput.addEventListener('input', function() {
 			state.filter = filterInput.value;
 			renderResults();
+		});
+		regionSelect.addEventListener('change', function() {
+			state.regionFilter = regionSelect.value;
+			renderResults();
+		});
+		let excludeTimer = null;
+		excludeInput.addEventListener('input', function() {
+			state.excludeRegex = excludeInput.value;
+			if (!state.rawText) return;
+			if (excludeTimer) clearTimeout(excludeTimer);
+			excludeTimer = setTimeout(function() {
+				parseCurrentText(state.rawText, state.rawSource, state.rawDefaultName);
+			}, 250);
 		});
 		selectNew.addEventListener('click', function() {
 			state.results.forEach(function(item) { item.selected = item.ok; });
@@ -1151,8 +1226,8 @@ return view.extend({
 		return E('div', { 'class': 'dd-wrap dd-converter' }, [
 			E('style', {}, styles.CSS),
 			E('div', { 'class': 'dd-card dd-conv-card' }, [
-				E('p', { 'class': 'dd-settings-descr' }, _('Convert Clash YAML to share links and import the nodes you pick. Nothing is saved.')),
-				E('h4', { 'class': 'dd-card-title' }, _('1. Input Clash YAML')),
+				E('p', { 'class': 'dd-settings-descr' }, _('Convert Clash YAML, Sing-box JSON, Base64, or share links and import selected nodes.')),
+				E('h4', { 'class': 'dd-card-title' }, _('1. Input Subscription')),
 				E('div', { 'class': 'dd-conv-url-row' }, [ urlInput, uaSelect, parseUrl ]),
 				E('div', { 'class': 'dd-conv-or' }, _('or')),
 				yamlInput,
@@ -1164,7 +1239,8 @@ return view.extend({
 					E('h4', { 'class': 'dd-card-title' }, _('2. Conversion Preview')),
 					summary
 				]),
-				E('div', { 'class': 'dd-conv-toolbar' }, [ selectNew, clearSelection, filterInput ]),
+				quotaBar,
+				E('div', { 'class': 'dd-conv-toolbar' }, [ selectNew, clearSelection, regionSelect, excludeInput, filterInput ]),
 				resultBody
 			]),
 			E('div', { 'class': 'dd-card dd-conv-card' }, [
