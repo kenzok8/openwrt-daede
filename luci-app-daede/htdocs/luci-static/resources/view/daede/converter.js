@@ -293,8 +293,8 @@ return view.extend({
 		const selectNew = E('button', { 'class': 'cbi-button' }, _('Select compatible new nodes'));
 		const clearSelection = E('button', { 'class': 'cbi-button' }, _('Clear selection'));
 		const targetSelect = E('select', { 'class': 'dd-conv-target' });
-		const airportName = E('input', { 'class': 'dd-conv-airport-name', 'placeholder': _('Group name'), 'autocomplete': 'off' });
-		const importButton = E('button', { 'class': 'cbi-button cbi-button-positive', 'disabled': 'disabled' }, _('Import node group'));
+		const airportName = E('input', { 'class': 'dd-conv-airport-name', 'placeholder': _('Subscription name'), 'autocomplete': 'off' });
+		const importButton = E('button', { 'class': 'cbi-button cbi-button-positive', 'disabled': 'disabled' }, _('Import subscription'));
 		const importTitle = E('h4', { 'class': 'dd-card-title' });
 		const airportNameLabel = E('label');
 		const summary = E('div', { 'class': 'dd-conv-summary' });
@@ -344,8 +344,8 @@ return view.extend({
 
 		const updateResultSummary = function() {
 			const isDaed = state.target === 'daed';
-			importTitle.textContent = isDaed ? _('3. Import Subscription') : _('3. Import Node Group');
-			airportNameLabel.textContent = isDaed ? _('Subscription name') : _('Group name');
+			importTitle.textContent = _('3. Import Subscription');
+			airportNameLabel.textContent = _('Subscription name');
 			const compatible = state.results.filter(function(item) { return item.ok; }).length;
 			const unsupported = state.results.length - compatible;
 			const duplicates = state.results.filter(function(item) { return item.duplicate; }).length;
@@ -368,33 +368,28 @@ return view.extend({
 			const existing = currentAirport();
 			const validName = airportSync.isGroupNameValid(name, state.target);
 			if (!name) {
-				groupSummary.textContent = isDaed
-					? _('Enter a subscription name to import the selected nodes.')
-					: _('Enter a group name to import the selected nodes.');
+				groupSummary.textContent = _('Enter a subscription name to import the selected nodes.');
 				groupSummary.className = 'dd-conv-group-summary';
 			} else if (!validName) {
-				groupSummary.textContent = _('dae group names may only contain letters, numbers, underscores, and hyphens, and must start with a letter or underscore.');
+				groupSummary.textContent = _('dae subscription names may only contain letters, numbers, underscores, and hyphens, and must start with a letter or underscore.');
 				groupSummary.className = 'dd-conv-group-summary err';
-			} else if (isDaed && existing && count === 0) {
-				groupSummary.textContent = _('Subscription "%s" is available on daed. Select nodes above to update it.').format(name);
+			} else if (existing && count === 0) {
+				groupSummary.textContent = _('Subscription "%s" already exists on %s. Select nodes above to update it.').format(name, state.target);
 				groupSummary.className = 'dd-conv-group-summary';
 			} else if (isDaed) {
 				groupSummary.textContent = existing
 					? _('Update subscription "%s" with %d selected nodes in default group "proxy".').format(name, count)
 					: _('Import %d selected nodes as subscription "%s" into default group "proxy".').format(count, name);
 				groupSummary.className = 'dd-conv-group-summary';
-			} else if (existing && count === 0) {
-				groupSummary.textContent = _('Node group "%s" is available on %s. Select nodes above to update it.').format(name, state.target);
-				groupSummary.className = 'dd-conv-group-summary';
 			} else {
 				groupSummary.textContent = existing
-					? _('Update node group "%s": replace it with %d selected nodes on %s.').format(name, count, state.target)
-					: _('Import %d selected nodes into group "%s" on %s.').format(count, name, state.target);
+					? _('Update subscription "%s" with %d selected nodes (default strategy groups will use it automatically).').format(name, count)
+					: _('Import %d selected nodes as subscription "%s" (default strategy groups will use it automatically).').format(count, name);
 				groupSummary.className = 'dd-conv-group-summary';
 			}
-			importButton.textContent = isDaed
-				? (existing ? _('Update subscription (%d)').format(count) : _('Import subscription (%d)').format(count))
-				: (existing ? _('Update node group (%d)').format(count) : _('Import node group (%d)').format(count));
+			importButton.textContent = existing
+				? _('Update subscription (%d)').format(count)
+				: _('Import subscription (%d)').format(count);
 			importButton.disabled = count === 0 || !validName;
 		};
 
@@ -627,22 +622,15 @@ return view.extend({
 		const importDae = function(items) {
 			const existingAirport = currentAirport();
 			const airportId = existingAirport ? existingAirport.id : airportSync.makeAirportId();
-			const groupName = airportSync.backendGroupName(airportName.value, 'dae', airportId);
-			// the group sources this tag; gen-dae-config slugs tag and source the
-			// same way, so subtag() resolves even for CJK/hyphen names.
-			const subTag = groupName;
+			const subTag = airportSync.backendGroupName(airportName.value, 'dae', airportId);
 			const subUrl = 'file://subscriptions/' + airportId + '.sub';
 			const subContent = items.map(function(item) { return item.link; }).join('\n') + '\n';
 
 			let subSid = existingAirport && existingAirport.subscription_id ? existingAirport.subscription_id : '';
-			let groupSid = existingAirport && existingAirport.group_id ? existingAirport.group_id : '';
 			const foundOldSub = (subSid && uciSection('dae', subSid)) || null;
-			const foundOldGroup = (groupSid && uciSection('dae', groupSid)) || null;
 			const oldSubSection = foundOldSub ? JSON.parse(JSON.stringify(foundOldSub)) : null;
-			const oldGroupSection = foundOldGroup ? JSON.parse(JSON.stringify(foundOldGroup)) : null;
 			const oldNodeIds = existingAirport ? existingAirport.node_ids : [];
 			let subCreated = false;
-			let groupCreated = false;
 
 			const restoreSection = function(sid, snapshot) {
 				const current = uciSection('dae', sid) || {};
@@ -664,7 +652,7 @@ return view.extend({
 				if (res && res.code !== 0)
 					throw new Error((res && (res.stderr || res.stdout)) || _('Failed to write subscription file'));
 
-				// 2. one file:// subscription for the whole airport
+				// 2. one file:// subscription; default strategy groups include it automatically
 				if (!foundOldSub) {
 					subSid = uci.add('dae', 'subscription', airportId + '_sub');
 					subCreated = true;
@@ -673,25 +661,9 @@ return view.extend({
 				uci.set('dae', subSid, 'url', subUrl);
 				uci.set('dae', subSid, 'enabled', '1');
 
-				// 3. group that sources the subscription
-				if (!foundOldGroup) {
-					const groupBase = airportId + '_group';
-					groupSid = groupBase;
-					let suffix = 2;
-					while (uci.get('dae', groupSid))
-						groupSid = groupBase + '_' + suffix++;
-					uci.add('dae', 'group', groupSid);
-					groupCreated = true;
-				}
-				uci.set('dae', groupSid, 'name', groupName);
-				uci.set('dae', groupSid, 'policy', 'min_moving_avg');
-				uci.set('dae', groupSid, 'source', [ subTag ]);
-
 				return applyUciChanges().then(runGenerator).catch(function(error) {
 					if (subCreated) uci.remove('dae', subSid);
 					else if (oldSubSection) restoreSection(subSid, oldSubSection);
-					if (groupCreated) uci.remove('dae', groupSid);
-					else if (oldGroupSection) restoreSection(groupSid, oldGroupSection);
 					return applyUciChanges().then(runGenerator).catch(function() {})
 						.then(function() {
 							if (subCreated) return fs.exec(GENERATOR, [ 'delete-sub', airportId ]).catch(function() {});
@@ -699,7 +671,7 @@ return view.extend({
 						.then(function() { throw error; });
 				});
 			}).then(function() {
-				// 4. drop this airport's legacy converted_N manual nodes
+				// 3. drop this airport's legacy converted_N manual nodes
 				oldNodeIds.forEach(function(sid) {
 					if (uciSection('dae', sid)) uci.remove('dae', sid);
 				});
@@ -708,7 +680,7 @@ return view.extend({
 					backend: 'dae',
 					name: airportName.value.trim(),
 					sourceHash: state.sourceHash,
-					groupId: groupSid,
+					groupId: '',
 					subscriptionId: subSid,
 					nodeIds: []
 				});
@@ -1194,28 +1166,28 @@ return view.extend({
 				return;
 			const name = airportName.value.trim();
 			if (!name) {
-				setImportStatus(_('Enter a group name'), 'err');
+				setImportStatus(_('Enter a subscription name'), 'err');
 				return;
 			}
 			if (!airportSync.isGroupNameValid(name, state.target)) {
-				setImportStatus(_('dae group names may only contain letters, numbers, underscores, and hyphens, and must start with a letter or underscore.'), 'err');
+				setImportStatus(_('dae subscription names may only contain letters, numbers, underscores, and hyphens, and must start with a letter or underscore.'), 'err');
 				return;
 			}
 			const existing = currentAirport();
-			if (existing && !window.confirm(_('Replace node group "%s" with %d selected nodes?').format(existing.name, items.length)))
+			if (existing && !window.confirm(_('Replace subscription "%s" with %d selected nodes?').format(existing.name, items.length)))
 				return;
 			importButton.disabled = true;
-			setImportStatus(_('Importing node group…'));
+			setImportStatus(_('Importing subscription…'));
 			const action = state.target === 'dae' ? importDae(items) : importDaed(items);
 			action.then(function(result) {
-				let message = _('Node group imported: added %d, reused %d, failed %d')
+				let message = _('Subscription imported: added %d, reused %d, failed %d')
 					.format(result.added, result.duplicates, result.failed);
 				if (result.warning)
 					message += ' ' + _('Completed with warning: %s').format(result.warning);
 				setImportStatus(message, result.failed || result.warning ? 'err' : 'ok');
 				renderResults();
 			}).catch(function(e) {
-				setImportStatus(_('Node group import failed: %s').format(e.message || e), 'err');
+				setImportStatus(_('Subscription import failed: %s').format(e.message || e), 'err');
 			}).finally(function() {
 				importButton.disabled = selectedResults().length === 0;
 			});

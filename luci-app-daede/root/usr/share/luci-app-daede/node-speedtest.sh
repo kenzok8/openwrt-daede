@@ -11,7 +11,7 @@ import * as uci from 'uci';
 const MAX_NODES = 120;
 const CONCURRENCY = 8;
 const TIMEOUT_MS = 2500;
-const INFO_RE = /官网|剩余|流量|套餐|免费|订阅|到期|过期|重置|直连|Expire|Traffic/i;
+const INFO_RE = /官网|剩余|流量|套餐|免费|订阅|到期|过期|重置|直连|续费|应急|公告|通知|网址|客服|Expire|Traffic/i;
 
 const REGION_RULES = [
 	['HK', /🇭🇰|HK|Hong\s*Kong|香港|港/i],

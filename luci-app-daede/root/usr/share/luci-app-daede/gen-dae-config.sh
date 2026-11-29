@@ -149,7 +149,7 @@ NODES_ACC=""
 KW_ACC=""
 REG_ACC=""
 EXC_ACC=""
-INFO_EXCLUDE='官网|剩余|流量|套餐|免费|订阅|到期|过期|重置|直连|Expire|Traffic'
+INFO_EXCLUDE='官网|剩余|流量|套餐|免费|订阅|到期|过期|重置|直连|续费|应急|公告|通知|网址|客服|Expire|Traffic'
 # Subscription tags, space-padded for membership tests (" tag " match).
 SUB_TAGS=""
 collect_subtag() {
@@ -427,6 +427,13 @@ generate() {
 	cat "$TMP_GEN" > "$CONFIG_DAE"
 	chmod 600 "$CONFIG_DAE"
 	rm -f "$TMP_GEN"
+
+	# Ensure /etc/init.d/dae loads the file we just generated (guards against stale paths).
+	local cur_cfg="$(uci -q get dae.config.config_file 2>/dev/null)"
+	if [ -n "$cur_cfg" ] && [ "$cur_cfg" != "$CONFIG_DAE" ]; then
+		uci -q set dae.config.config_file="$CONFIG_DAE"
+		uci -q commit dae
+	fi
 
 	if /usr/bin/pgrep -x dae >/dev/null 2>&1; then
 		"$DAE_INITD" hot_reload >/dev/null 2>&1
