@@ -172,10 +172,15 @@ download_source() {
 
 dae_source=$(download_source dae)
 [[ -d "$dae_source/core" ]] || fail "missing assembled dae core: $dae_source/core"
+for patch_file in "$repo"/ci/patches/dae-core/*.patch; do
+    processed_count=$((processed_count + 1))
+    patch -p1 -d "$dae_source/core" --dry-run -R -f <"$patch_file" >/dev/null 2>&1 || \
+        fail "${patch_file#"$repo"/} missing from assembled dae core source"
+    printf 'EMBEDDED: %s\n' "${patch_file#"$repo"/}"
+done
 cp -a "$dae_source" "$audit_tmp/dae-arm"
-apply_tree_patches "$dae_source/core" ci/patches/dae-core
-apply_tree_patches "$audit_tmp/dae-arm/core" ci/patches/dae-core no_count
 apply_tree_patches "$dae_source/core" dae/patches
+apply_tree_patches "$audit_tmp/dae-arm/core" dae/patches no_count
 apply_tree_patches "$audit_tmp/dae-arm/core" dae/patches_arm
 
 daed_source=$(download_source daed)
@@ -186,9 +191,12 @@ for patch_file in "$repo"/ci/patches/daed-web/*.patch; do
         fail "${patch_file#"$repo"/} missing from assembled daed web source"
     printf 'EMBEDDED: %s\n' "${patch_file#"$repo"/}"
 done
+for patch_file in "$repo"/ci/patches/dae-core/*.patch; do
+    patch -p1 -d "$daed_source/wing/dae-core" --dry-run -R -f <"$patch_file" >/dev/null 2>&1 || \
+        fail "${patch_file#"$repo"/} missing from assembled daed core source"
+    printf 'EMBEDDED(daed): %s\n' "${patch_file#"$repo"/}"
+done
 cp -a "$daed_source" "$audit_tmp/daed-arm"
-apply_tree_patches "$daed_source/wing/dae-core" ci/patches/dae-core no_count
-apply_tree_patches "$audit_tmp/daed-arm/wing/dae-core" ci/patches/dae-core no_count
 apply_tree_patches "$daed_source/wing" daed/patches
 apply_tree_patches "$audit_tmp/daed-arm/wing" daed/patches no_count
 apply_tree_patches "$audit_tmp/daed-arm/wing" daed/patches_arm

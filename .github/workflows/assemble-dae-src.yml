@@ -41,6 +41,9 @@ jobs:
           git -C "$OUT/core" fetch --no-tags https://github.com/daeuniverse/dae "$CORE_UPSTREAM_COMMIT"
           git -C "$OUT/core" -c user.email=ci@local -c user.name=ci merge --no-edit "$CORE_UPSTREAM_COMMIT"
           ( cd "$OUT/core" && git submodule update --init )
+          if ls "$GITHUB_WORKSPACE"/ci/patches/dae-core/*.patch >/dev/null 2>&1; then
+            git -C "$OUT/core" apply "$GITHUB_WORKSPACE"/ci/patches/dae-core/*.patch
+          fi
           fetch_at https://github.com/kenzok8/outbound "$OUT/outbound" "$OUTBOUND_COMMIT"
           if ls "$GITHUB_WORKSPACE"/ci/patches/outbound/*.patch >/dev/null 2>&1; then
             git -C "$OUT/outbound" apply "$GITHUB_WORKSPACE"/ci/patches/outbound/*.patch
