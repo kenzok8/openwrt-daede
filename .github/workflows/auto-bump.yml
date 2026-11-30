@@ -225,9 +225,20 @@ jobs:
           QUICGO_COMMIT: ${{ steps.detect.outputs.quicgo }}
         run: |
           set -euo pipefail
+          temp_dir=$(mktemp -d)
+          trap 'rm -rf "$temp_dir"' EXIT
+          sync_branch() {
+            local repo="$1" branch="$2" dir="$temp_dir/$1"
+            git init -q "$dir"
+            git -C "$dir" remote add upstream "https://github.com/olicesx/${repo}.git"
+            git -C "$dir" fetch -q --no-tags --depth=1 upstream "$branch"
+            git -C "$dir" remote add origin "https://github.com/kenzok8/${repo}.git"
+            git -C "$dir" -c credential.helper='!gh auth git-credential' \
+              push --force origin "FETCH_HEAD:refs/heads/${branch}"
+          }
           if [ "$LANE" = core ]; then
             # Mirror kdae as delete-insurance; builds still pin frozen CORE_COMMIT.
-            gh repo sync kenzok8/dae -b kdae --source olicesx/dae --force
+            sync_branch dae kdae
             exit 0
           fi
           if ! [[ "$QUICGO_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
@@ -235,11 +246,9 @@ jobs:
             exit 1
           fi
 
-          gh repo sync kenzok8/outbound -b perf/complete-optimizations --source olicesx/outbound --force
+          sync_branch outbound perf/complete-optimizations
           # Keep every pinned quic-go object on an immutable fork ref; the short
           # alias is only a convenience and is never its sole long-term reference.
-          temp_dir=$(mktemp -d)
-          trap 'rm -rf "$temp_dir"' EXIT
           git init -q "$temp_dir/quic-go"
           git -C "$temp_dir/quic-go" remote add upstream https://github.com/olicesx/quic-go.git
           git -C "$temp_dir/quic-go" fetch -q --no-tags --depth=1 upstream "$QUICGO_COMMIT"
