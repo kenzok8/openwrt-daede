@@ -164,7 +164,10 @@ is_subtag() {
 # that picks a node by its (possibly CJK) tag matches the name dae sees.
 NODE_TAGS=""
 collect_nodetag() {
-	local t; config_get t "$1" tag ""
+	local t enabled
+	config_get_bool enabled "$1" enabled 1
+	[ "$enabled" = "1" ] || return 0
+	config_get t "$1" tag ""
 	t="$(dae_tag "$(sanitize "$t")")"
 	[ -n "$t" ] && NODE_TAGS="${NODE_TAGS} ${t} "
 }
@@ -289,8 +292,6 @@ generate() {
 	[ -n "$ai_group" ] || ai_group="ai_service"
 	media_group="$(sanitize "$media_group")"
 	[ -n "$media_group" ] || media_group="streaming"
-	tg_group="$(sanitize "$tg_group")"
-	[ -n "$tg_group" ] || tg_group="$fallback"
 
 	# Auto-create missing scenario groups so enabling a routing pack always validates.
 	if [ "$ai_split" = "1" ] && ! has_group "$ai_group" && ! is_builtin_outbound "$ai_group"; then
@@ -309,6 +310,13 @@ generate() {
 "
 		GROUP_NAMES_SEEN="$GROUP_NAMES_SEEN $media_group"
 	fi
+	# A renamed/deleted group leaves a stale routing.fallback (seeded as
+	# 'proxy'); dae rejects an unknown outbound, so fall back to the first group.
+	if ! has_group "$fallback" && ! is_builtin_outbound "$fallback"; then
+		fallback="$FIRST_GROUP"
+	fi
+	tg_group="$(sanitize "$tg_group")"
+	[ -n "$tg_group" ] || tg_group="$fallback"
 	if [ "$tg_split" = "1" ] && ! has_group "$tg_group" && ! is_builtin_outbound "$tg_group"; then
 		GROUP_BUF="${GROUP_BUF}    ${tg_group} {
         filter: !name(regex: '${INFO_EXCLUDE}')
@@ -316,11 +324,6 @@ generate() {
     }
 "
 		GROUP_NAMES_SEEN="$GROUP_NAMES_SEEN $tg_group"
-	fi
-	# A renamed/deleted group leaves a stale routing.fallback (seeded as
-	# 'proxy'); dae rejects an unknown outbound, so fall back to the first group.
-	if ! has_group "$fallback" && ! is_builtin_outbound "$fallback"; then
-		fallback="$FIRST_GROUP"
 	fi
 	config_get cn_up dns cn_upstream "tcp+udp://dns.alidns.com:53"
 	config_get fb_up dns fallback_upstream "tcp+udp://dns.google:53"

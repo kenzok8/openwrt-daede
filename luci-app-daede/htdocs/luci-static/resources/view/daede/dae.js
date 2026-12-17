@@ -369,7 +369,7 @@ function createSpeedtestPanel(onResult) {
 			}
 			const meta = (n.source === 'manual' ? _('manual') : n.source) + ' · ' + n.proto;
 			listWrap.appendChild(E('div', { 'class': 'dd-speed-row' }, [
-				n.region ? E('span', { 'class': 'dd-conv-region-tag' }, n.region) : E('span', { 'class': 'dd-speed-reg-empty' }),
+				n.region ? E('span', { 'class': 'dd-conv-region-tag' }, [ n.region ]) : E('span', { 'class': 'dd-speed-reg-empty' }),
 				E('span', { 'class': 'dd-speed-name', 'title': n.name }, [ n.name ]),
 				E('span', { 'class': 'dd-speed-meta' }, [ meta ]),
 				E('span', { 'class': 'dd-speed-lat ' + badgeCls }, badgeTxt)
