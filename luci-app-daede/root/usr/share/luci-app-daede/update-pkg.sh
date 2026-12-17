@@ -24,6 +24,7 @@ case "$0" in
 esac
 
 LOCK="/tmp/luci-app-daede.pkg-${PKG}.lock"
+PKG_INFO=/usr/share/luci-app-daede/pkg-info.sh
 LOG="/tmp/luci-app-daede.pkg-${PKG}.log"
 
 if [ -f "$LOCK" ]; then
@@ -55,9 +56,11 @@ fi
 				echo "result: $PKG 未通过包管理器安装，不能在线升级"
 				exit 1
 			fi
+			# One bad third-party feed (dead mirror, UNTRUSTED signature) makes
+			# the whole update exit non-zero; the feeds that did refresh are
+			# still usable, so let the index lookup below decide.
 			if ! apk update 2>&1; then
-				echo "result: 软件源刷新失败，请检查网络和软件源配置"
-				exit 1
+				echo "warning: 部分软件源刷新失败，继续使用已更新的索引"
 			fi
 			ver=$(apk list -a "$PKG" 2>/dev/null | awk -v p="$PKG" '$1 ~ "^" p "-[0-9]" { v=$1; sub("^" p "-", "", v); print v }' | sort -V | tail -1)
 			if [ -n "$ver" ]; then
@@ -79,7 +82,9 @@ fi
 			echo "--- apk add $constraint ---"
 			apk add "$constraint" 2>&1
 			add_rc=$?
-			[ "$add_rc" -eq 0 ] || exit 1
+			# apk can also exit non-zero for an unrelated broken repository;
+			# the installed-version check below is the real verdict.
+			[ "$add_rc" -eq 0 ] || echo "warning: apk add 返回 $add_rc，按实际安装版本判断结果"
 			if ! apk list -I "$PKG" 2>/dev/null | awk -v p="$PKG" -v v="$ver" '$1 == p "-" v { found = 1 } END { exit !found }'; then
 				echo "result: $PKG was not upgraded to $ver"
 				exit 1
@@ -100,13 +105,29 @@ fi
 		fi
 	elif command -v opkg >/dev/null 2>&1; then
 		echo "--- opkg update ---"
-		if opkg update 2>&1; then
+		if ! opkg update 2>&1; then
+			echo "warning: 部分软件源刷新失败，继续使用已更新的索引"
+		fi
+		# Same lookup the Updates view uses: highest version across whatever
+		# feed indexes are on disk, so a dead feed simply contributes nothing.
+		ver=$("$PKG_INFO" "$PKG" 2>/dev/null | cut -f2)
+		if [ -z "$ver" ]; then
+			echo "result: 软件源中没有找到 $PKG，请检查网络或软件源配置"
+			rc=1
+		elif [ "$("$PKG_INFO" "$PKG" 2>/dev/null | cut -f1)" = "$ver" ]; then
+			echo "result: $PKG 已是软件源中的最新版本，无需升级"
+			rc=2
+		else
 			echo "--- opkg upgrade $PKG ---"
 			opkg upgrade "$PKG" 2>&1
 			rc=$?
-		else
-			echo "result: 软件源刷新失败，请检查网络和软件源配置"
-			rc=1
+			installed=$("$PKG_INFO" "$PKG" 2>/dev/null | cut -f1)
+			if [ "$installed" = "$ver" ]; then
+				rc=0
+			elif [ "$rc" = 0 ]; then
+				echo "result: $PKG was not upgraded to $ver (installed: ${installed:-none})"
+				rc=1
+			fi
 		fi
 	else
 		echo "no package manager found"
