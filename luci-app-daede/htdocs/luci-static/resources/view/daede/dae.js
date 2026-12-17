@@ -1076,10 +1076,9 @@ function renderDaeWorkspace(ctx) {
 			return E('div', { 'class': 'dd-sub-acc-tools' }, [ upBtn, upMsg ]);
 		};
 
-		/* Same accordion as subscriptions. State survives form.Map re-renders;
-		   with no nodes yet, only the "+ add" entry shows until first opened. */
+		/* Same accordion as subscriptions, collapsed by default; the open state
+		   survives form.Map re-renders. Nodes are added from inside the card. */
 		let manualNodesExpanded = false;
-		let manualNodesTouched = false;
 		const wrapManualNodes = function(secNode) {
 			const nodes = uci.sections('dae', 'node') || [];
 			const enabledCnt = nodes.filter(function(x) { return x.enabled !== '0'; }).length;
@@ -1103,23 +1102,7 @@ function renderDaeWorkspace(ctx) {
 				manualNodesExpanded = card.classList.toggle('is-open');
 				hintText.textContent = manualNodesExpanded ? _('Collapse') : _('Manage');
 			});
-			if (nodes.length || manualNodesTouched)
-				return card;
-
-			const toggle = E('button', { 'type': 'button', 'class': 'dd-manual-toggle' }, [
-				E('span', { 'class': 'dd-manual-plus' }, '+'),
-				E('span', {}, _('Add single node manually'))
-			]);
-			card.style.display = 'none';
-			toggle.addEventListener('click', function(ev) {
-				ev.preventDefault();
-				manualNodesTouched = manualNodesExpanded = true;
-				card.classList.add('is-open');
-				hintText.textContent = _('Collapse');
-				toggle.style.display = 'none';
-				card.style.display = '';
-			});
-			return E('div', { 'class': 'dd-manual-wrap' }, [ toggle, card ]);
+			return card;
 		};
 
 		let subsExpanded = false;

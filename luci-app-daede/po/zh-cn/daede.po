@@ -1465,9 +1465,6 @@ msgstr "测速"
 msgid "Refresh"
 msgstr "更新"
 
-msgid "Add single node manually"
-msgstr "手动添加单节点"
-
 msgid "Save only"
 msgstr "仅保存"
 
