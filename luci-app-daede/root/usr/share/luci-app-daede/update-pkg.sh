@@ -25,6 +25,23 @@ esac
 
 LOCK="/tmp/luci-app-daede.pkg-${PKG}.lock"
 PKG_INFO=/usr/share/luci-app-daede/pkg-info.sh
+# Serialises every apk/opkg call from this app (historical name, also used for opkg).
+PKG_LOCK=/tmp/luci-app-daede.apk.lock
+
+# ver_gt A B: true when version A is strictly newer than B (busybox sort has
+# no -V; same segment rules as pkg-info.sh).
+ver_gt() {
+	awk -v a="$1" -v b="$2" 'BEGIN {
+		n = split(a, A, /[.-]/); m = split(b, B, /[.-]/)
+		for (i = 1; i <= n || i <= m; i++) {
+			x = (i <= n) ? A[i] : ""; y = (i <= m) ? B[i] : ""
+			if (x ~ /^[0-9]+$/ && y ~ /^[0-9]+$/) {
+				if (x + 0 != y + 0) exit !(x + 0 > y + 0)
+			} else if (x != y) exit !(x > y)
+		}
+		exit 1
+	}'
+}
 LOG="/tmp/luci-app-daede.pkg-${PKG}.log"
 
 if [ -f "$LOCK" ]; then
@@ -90,7 +107,7 @@ fi
 				exit 1
 			fi
 			exit 0
-		) 9>/tmp/luci-app-daede.apk.lock
+		) 9>"$PKG_LOCK"
 		rc=$?
 		if [ "$rc" = 2 ]; then
 			:
@@ -104,31 +121,39 @@ fi
 			rc=0
 		fi
 	elif command -v opkg >/dev/null 2>&1; then
-		echo "--- opkg update ---"
-		if ! opkg update 2>&1; then
-			echo "warning: 部分软件源刷新失败，继续使用已更新的索引"
-		fi
-		# Same lookup the Updates view uses: highest version across whatever
-		# feed indexes are on disk, so a dead feed simply contributes nothing.
-		ver=$("$PKG_INFO" "$PKG" 2>/dev/null | cut -f2)
-		if [ -z "$ver" ]; then
-			echo "result: 软件源中没有找到 $PKG，请检查网络或软件源配置"
-			rc=1
-		elif [ "$("$PKG_INFO" "$PKG" 2>/dev/null | cut -f1)" = "$ver" ]; then
-			echo "result: $PKG 已是软件源中的最新版本，无需升级"
-			rc=2
-		else
+		# Same lock as refresh-index.sh: a background opkg update holding
+		# /var/lock/opkg.lock would make both update and upgrade fail here.
+		(
+			flock 9 || exit 1
+			echo "--- opkg update ---"
+			if ! opkg update 2>&1; then
+				echo "warning: 部分软件源刷新失败，继续使用已更新的索引"
+			fi
+			# Same lookup the Updates view uses: highest version across whatever
+			# feed indexes are on disk, so a dead feed simply contributes nothing.
+			ver=$("$PKG_INFO" "$PKG" 2>/dev/null | cut -f2)
+			installed=$("$PKG_INFO" "$PKG" 2>/dev/null | cut -f1)
+			if [ -z "$ver" ]; then
+				echo "result: 软件源中没有找到 $PKG，请检查网络或软件源配置"
+				exit 1
+			fi
+			# Never "upgrade" onto a feed version that is equal or lower, e.g.
+			# after a newer build was installed by hand.
+			if [ -n "$installed" ] && ! ver_gt "$ver" "$installed"; then
+				echo "result: $PKG 已安装版本不低于软件源版本，无需升级"
+				exit 2
+			fi
 			echo "--- opkg upgrade $PKG ---"
 			opkg upgrade "$PKG" 2>&1
-			rc=$?
+			up_rc=$?
 			installed=$("$PKG_INFO" "$PKG" 2>/dev/null | cut -f1)
 			if [ "$installed" = "$ver" ]; then
-				rc=0
-			elif [ "$rc" = 0 ]; then
-				echo "result: $PKG was not upgraded to $ver (installed: ${installed:-none})"
-				rc=1
+				exit 0
 			fi
-		fi
+			echo "result: $PKG was not upgraded to $ver (installed: ${installed:-none}, opkg rc=$up_rc)"
+			exit 1
+		) 9>"$PKG_LOCK"
+		rc=$?
 	else
 		echo "no package manager found"
 		rc=3

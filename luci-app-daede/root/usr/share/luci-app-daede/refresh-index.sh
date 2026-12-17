@@ -40,15 +40,18 @@ run_limited() {
 	flock -n 9 || exit 0
 	umask 077
 	if command -v apk >/dev/null 2>&1; then
-		# Shared with update-pkg.sh so a refresh never races an upgrade.
+		pm=apk
+	elif command -v opkg >/dev/null 2>&1; then
+		pm=opkg
+	fi
+	if [ -n "${pm:-}" ]; then
+		# Shared with update-pkg.sh (name predates opkg support) so a refresh
+		# never races an upgrade for the package manager's own lock.
 		exec 8>/tmp/luci-app-daede.apk.lock
 		flock 8
-		run_limited apk update
+		run_limited "$pm" update
 		rc=$?
 		exec 8>&-
-	elif command -v opkg >/dev/null 2>&1; then
-		run_limited opkg update
-		rc=$?
 	else
 		printf '%s\n' 'No supported package manager' > "$LOG"
 		rc=127
