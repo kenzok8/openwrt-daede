@@ -453,11 +453,11 @@ return view.extend({
 						meta = _('installed') + ': ' + entry.r.installed + ' · ' + _('up to date');
 						btn.disabled = true;
 					}
-					// State is already spelled out in meta and the button; keep the
-					// icon column empty so names still line up with the data rows.
+					// No ⚠ while the index refreshes: an installed package is shown as
+					// ✓ and the meta text carries the refresh/failure detail.
 					pkgBody.appendChild(mkRow(
-						'',
-						'',
+						updatable ? '↑' : (entry.r.installed ? '✓' : '✗'),
+						updatable ? 'dd-up-new' : (entry.r.installed ? 'dd-up-ok' : 'dd-up-err'),
 						entry.name,
 						meta,
 						btn
