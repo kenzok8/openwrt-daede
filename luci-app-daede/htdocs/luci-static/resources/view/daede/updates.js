@@ -453,10 +453,11 @@ return view.extend({
 						meta = _('installed') + ': ' + entry.r.installed + ' · ' + _('up to date');
 						btn.disabled = true;
 					}
-					const uncertain = entry.r.installed && (indexState !== 'success' || !entry.r.latest);
+					// State is already spelled out in meta and the button; keep the
+					// icon column empty so names still line up with the data rows.
 					pkgBody.appendChild(mkRow(
-						updatable ? '↑' : (uncertain ? '⚠' : (entry.r.installed ? '✓' : '✗')),
-						updatable ? 'dd-up-new' : (uncertain ? 'dd-up-warn' : (entry.r.installed ? 'dd-up-ok' : 'dd-up-err')),
+						'',
+						'',
 						entry.name,
 						meta,
 						btn

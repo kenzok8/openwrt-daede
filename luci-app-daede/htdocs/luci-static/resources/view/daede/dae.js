@@ -1076,25 +1076,50 @@ function renderDaeWorkspace(ctx) {
 			return E('div', { 'class': 'dd-sub-acc-tools' }, [ upBtn, upMsg ]);
 		};
 
+		/* Same accordion as subscriptions. State survives form.Map re-renders;
+		   with no nodes yet, only the "+ add" entry shows until first opened. */
 		let manualNodesExpanded = false;
+		let manualNodesTouched = false;
 		const wrapManualNodes = function(secNode) {
-			const hasNodes = (uci.sections('dae', 'node') || []).length > 0;
-			const card = wrapSubCard(_('Manual nodes'), secNode);
-			if (hasNodes || manualNodesExpanded)
+			const nodes = uci.sections('dae', 'node') || [];
+			const enabledCnt = nodes.filter(function(x) { return x.enabled !== '0'; }).length;
+			const chev = E('span', { 'class': 'dd-sub-acc-chev' }, '▸');
+			const metaEl = E('span', { 'class': 'dd-meta' },
+				nodes.length ? _('%d enabled').format(enabledCnt) : _('No manual nodes yet'));
+			const hintText = E('span', { 'class': 'dd-sub-acc-hint' },
+				manualNodesExpanded ? _('Collapse') : _('Manage'));
+			const bar = E('button', { 'type': 'button', 'class': 'dd-sub-acc-bar' }, [
+				E('span', { 'class': 'dd-sub-acc-left' }, [
+					chev,
+					E('span', { 'class': 'dd-sub-acc-title' }, _('Manual nodes')),
+					metaEl
+				]),
+				hintText
+			]);
+			const body = E('div', { 'class': 'dd-sub-acc-body' }, [ secNode ]);
+			const card = E('div', { 'class': 'dd-subcard dd-sub-acc' + (manualNodesExpanded ? ' is-open' : '') }, [ bar, body ]);
+			bar.addEventListener('click', function(ev) {
+				ev.preventDefault();
+				manualNodesExpanded = card.classList.toggle('is-open');
+				hintText.textContent = manualNodesExpanded ? _('Collapse') : _('Manage');
+			});
+			if (nodes.length || manualNodesTouched)
 				return card;
+
 			const toggle = E('button', { 'type': 'button', 'class': 'dd-manual-toggle' }, [
 				E('span', { 'class': 'dd-manual-plus' }, '+'),
 				E('span', {}, _('Add single node manually'))
 			]);
 			card.style.display = 'none';
-			const wrap = E('div', { 'class': 'dd-manual-wrap' }, [ toggle, card ]);
 			toggle.addEventListener('click', function(ev) {
 				ev.preventDefault();
-				manualNodesExpanded = true;
+				manualNodesTouched = manualNodesExpanded = true;
+				card.classList.add('is-open');
+				hintText.textContent = _('Collapse');
 				toggle.style.display = 'none';
 				card.style.display = '';
 			});
-			return wrap;
+			return E('div', { 'class': 'dd-manual-wrap' }, [ toggle, card ]);
 		};
 
 		let subsExpanded = false;
