@@ -71,64 +71,21 @@
 
 ## Install
 
-### One-click install
-
-This script downloads and installs the packages directly; it does not write a software feed into the system. To keep upgrading online from LuCI's Updates page, also configure the feed as described below.
-It installs `dae`, `daed` and LuCI by default, and downloads the GeoIP / GeoSite dependencies; set `DAEDE_CORE=daed` if you only need `daed`.
-
 ```bash
-# Recommended in mainland China: jsDelivr mirror, more stable than ghfast-style accelerators
 wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/install.sh | ash
 ```
 
-```bash
-# Direct GitHub: use when the mirror has not synced the latest script yet
-wget -O - https://raw.githubusercontent.com/kenzok8/openwrt-daede/refs/heads/main/scripts/install.sh | ash
-```
+Installs `dae`, `daed` and LuCI by default; for `daed` only, replace the final `ash` with `DAEDE_CORE=daed ash`.
 
-A device that previously installed only `daed` gets `dae` added by re-running the default command; no feed setup is needed first.
-
-To install only the `daed` core:
-
-```bash
-wget -O - https://raw.githubusercontent.com/kenzok8/openwrt-daede/refs/heads/main/scripts/install.sh | DAEDE_CORE=daed ash
-```
-
-> jsDelivr caches `@main` (up to about 12 hours), so a freshly changed script may take effect late.
-> Package downloads go through `GITHUB_PROXY_PREFIX` (default `https://ghfast.top/`) and fall back to direct GitHub on failure;
-> to use another accelerator: `GITHUB_PROXY_PREFIX=https://your-mirror/ wget -O - ... | ash`.
+To upgrade, run the same command again. To upgrade online from LuCI's Updates page, set up the feed first as described in the [docs](https://kenzok8.github.io/openwrt-daede/install.html#feed). If downloads are slow, use another mirror: replace `ash` with `GITHUB_PROXY_PREFIX=https://your-mirror/ ash`.
 
 ### Uninstall
 
 ```bash
-wget -O - https://raw.githubusercontent.com/kenzok8/openwrt-daede/refs/heads/main/scripts/uninstall.sh | ash
+wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/uninstall.sh | ash
 ```
 
-## Upgrade
-
-Two ways — pick one.
-
-**① Re-run the install script** (no feed setup needed, most reliable)
-
-```bash
-wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/install.sh | ash
-```
-
-**② Add the software feed**, then upgrade from LuCI's Updates page. LuCI can only query and upgrade packages once the project feed is installed and configured. Run this on your OpenWrt router:
-
-```bash
-wget -qO- https://down.dllkids.xyz/openwrt-feed/openwrt-feed-setup.sh | sh
-```
-
-The script automatically:
-
-- ✅ Detects the SDK version (24.10 / 25.12) and CPU architecture
-- ✅ Checks that the feed exists for that architecture (covers all three index types: `Packages.gz` / `APKINDEX.tar.gz` / `packages.adb`), falling back to `all` when missing
-- ✅ Downloads the matching public key: opkg → `opkg-key add`; apk → into `/etc/apk/keys/`
-- ✅ Writes / updates the feed config (`customfeeds.conf` or `/etc/apk/repositories`) without duplicating entries
-- ✅ Runs `opkg update` / `apk update`; the script only configures the feed, it does not install dae/daed
-
-The public feed setup script retries with `--allow-untrusted` when `apk update` fails. If you see that warning, fix the feed or public key first, then upgrade online from LuCI; do not treat a relaxed refresh as a passed signature check.
+Removes the LuCI app and the dae / daed cores. Config is kept by default; to delete it too, replace the final `ash` with `DAEDE_PURGE=1 ash`.
 
 ## Usage
 
@@ -163,39 +120,13 @@ Remedies:
 - Or flash firmware with a BTF-enabled kernel: **[kenzok8/imagebuilder](https://github.com/kenzok8/imagebuilder)** (generated online, kernel already has BTF)
 
 <details>
-<summary><b>How the core is built: performance, reproducibility, wide architecture coverage</b></summary>
+<summary><b>How the core is built</b></summary>
 
-Not just repackaged upstream binaries, but a **reproducible, performance-tuned, self-hosted** source build chain:
+- **dae core**: the [olicesx](https://github.com/olicesx) performance fork as baseline, with official [daeuniverse/dae](https://github.com/daeuniverse/dae) `main` merged on top
+- **Compiler**: PGO profile (`ci/default.pgo`) + the Go 1.27 inliner and SIMD, statically linked
+- **Reproducible**: every upstream commit is pinned in `ci/pins.env`; sources are frozen as archives under `dae-src` / `daed-src` in this repo, with `PKG_HASH` recorded
 
-1. **Performance stack** (the core difference from stock dae)
-   - **dae core**: tracks [daeuniverse/dae](https://github.com/daeuniverse/dae) official `main`; at assemble time the [olicesx](https://github.com/olicesx) performance fork is the baseline and official main is merged on top (eBPF dataplane optimizations: connection-state merging, egress redirect, DNS/UDP path optimizations, etc.). The core always stays in sync with upstream while keeping the performance fork
-   - **QUIC**: the quic-go baseline already contains all historical performance patches (B-tree node pooling, GSO send fixes, etc., merged into the baseline on 2026-07-31); `ci/patches/quic-go/` is currently empty and kept for future backports. The baseline commit matches what outbound's go.mod requires (`QUICGO_BASE_COMMIT` = `QUICGO_PERF_TIP`)
-   - **Outbound**: `outbound` still uses the olicesx optimization branch (anytls/sticky-ip and more). The fork is large, so it stays on upstream for now, mirrored to kenzok8/outbound against deletion; plus 2 self-owned patches (`ci/patches/outbound/`: REALITY client version bytes, anytls insecure aliases)
-   - **PGO** (Profile-Guided Optimization): a vendored `ci/default.pgo` profile, with `-pgo=auto` letting the compiler optimize for real hot spots
-   - **Go 1.27** + `GOEXPERIMENT=newinliner,simd` (new inliner + SIMD), static linking, `-trimpath`
-
-2. **Reproducible builds**
-   - Every upstream commit is pinned in `ci/pins.env` (the single source of truth)
-   - The assemble workflows freeze the pinned-commit sources into **self-hosted tarballs** (published in this repo as `dae-src` / `daed-src`) and write `PKG_HASH`
-   - The SDK only go-compiles that frozen source — old commits stay reproducible forever, unaffected by upstream changes
-
-3. **Advantages over other third-party dae/daed builds**
-   - **Faster**: performance fork + PGO + the new Go optimizer, not a straight daeuniverse repack
-   - **More stable**: self-hosted frozen sources + `PKG_HASH`; upstream force-pushes or repo deletions never break historical builds
-   - **More complete**: one `luci-app-daede` manages both dae and daed, with **hot core switching and no reinstall**; architecture coverage reaches armv7
-   - **Traceable**: every dependency commit is pinned in one place (`ci/pins.env`); assembly and release are fully automated and leave a trail
-
-### External dependencies and closure status
-
-| Dependency | Source | Status |
-|------|------|------|
-| **PGO profile** | Self-sampled | ✅ **Vendored** (`ci/default.pgo`, fully closed) |
-| **dae core** | daeuniverse/dae `main` + olicesx performance baseline (merged at assemble time) | ✅ **Tracks upstream + keeps performance**: the core follows upstream while the performance fork is the frozen baseline, no longer affected by olicesx lag |
-| **quic-go** | Baseline + self-owned patch directory `ci/patches/quic-go/` (currently empty) | ✅ **Fully closed**: the historical performance patches are merged into the baseline, the directory is kept for future backports; the baseline is mirrored, so an olicesx deletion has no effect |
-| **outbound** | [olicesx](https://github.com/olicesx) → mirror [kenzok8](https://github.com/kenzok8) | ⚠️ **Half-closed**: large fork, stays on upstream for now (mirrored against deletion); 2 self-owned patches applied at assemble time |
-| **True upstream** | [daeuniverse/dae](https://github.com/daeuniverse/dae) · [daed](https://github.com/daeuniverse/daed) · dae-wing | 🔗 **Actively followed** (the real source — following it is right) |
-
-> Design philosophy: **internalize the volatile, deletable middle layers step by step** — PGO is vendored, quic-go performance is merged into the baseline, and the dae core now tracks official main (olicesx performance as the merged baseline); only outbound still rides upstream because its fork is too large. See `ci/PERF-PATCHES.md` for details.
+See [ci/PERF-PATCHES.md](ci/PERF-PATCHES.md) for patches and dependency sources.
 
 </details>
 

@@ -6,13 +6,9 @@
 
 <pre><code>wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/install.sh | ash</code></pre>
 
-<p>镜像没同步到最新脚本时，直连 GitHub：</p>
-
-<pre><code>wget -O - https://raw.githubusercontent.com/kenzok8/openwrt-daede/refs/heads/main/scripts/install.sh | ash</code></pre>
-
 <p>只要 daed 后端：</p>
 
-<pre><code>wget -O - https://raw.githubusercontent.com/kenzok8/openwrt-daede/refs/heads/main/scripts/install.sh | DAEDE_CORE=daed ash</code></pre>
+<pre><code>wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/install.sh | DAEDE_CORE=daed ash</code></pre>
 
 <blockquote>这个脚本只装包，<b>不会</b>把软件源写进系统。想在 LuCI 里持续在线升级，还要按下面「软件源」那节配一次。</blockquote>
 
@@ -20,7 +16,7 @@
 
 <p>换加速站：</p>
 
-<pre><code>GITHUB_PROXY_PREFIX=https://你的加速站/ wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/install.sh | ash</code></pre>
+<pre><code>wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/install.sh | GITHUB_PROXY_PREFIX=https://你的加速站/ ash</code></pre>
 
 <h2 id="feed">软件源</h2>
 
@@ -55,7 +51,9 @@ opkg update &amp;&amp; opkg upgrade luci-app-daede dae daed   # 24.10</code></pr
 
 <h2 id="uninstall">卸载</h2>
 
-<pre><code>wget -O - https://raw.githubusercontent.com/kenzok8/openwrt-daede/refs/heads/main/scripts/uninstall.sh | ash</code></pre>
+<pre><code>wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/uninstall.sh | ash</code></pre>
+
+<p>会卸载界面和 dae / daed 核心，并清理定时任务、日志和缓存。配置默认保留；连配置一起删，把末尾的 <code>ash</code> 换成 <code>DAEDE_PURGE=1 ash</code>。</p>
 
 <h2 id="maintainer">维护者发布流程</h2>
 

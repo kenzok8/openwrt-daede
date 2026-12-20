@@ -71,64 +71,21 @@
 
 ## 安装
 
-### 一键安装
-
-此脚本直接下载安装包，不会把软件源写入系统。若需要在 LuCI「更新」页持续在线升级，还需按下方步骤配置软件源。
-默认安装 `dae`、`daed` 和 LuCI，并下载 GeoIP、GeoSite 依赖；仅需 `daed` 时可设置 `DAEDE_CORE=daed`。
-
 ```bash
-# 大陆推荐：jsDelivr 镜像，比 ghfast 之类的加速站稳定
 wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/install.sh | ash
 ```
 
-```bash
-# 直连 GitHub（镜像还没同步到最新脚本时用）
-wget -O - https://raw.githubusercontent.com/kenzok8/openwrt-daede/refs/heads/main/scripts/install.sh | ash
-```
+默认安装 `dae`、`daed` 和 LuCI；只要 `daed`：把末尾的 `ash` 换成 `DAEDE_CORE=daed ash`。
 
-此前只安装 `daed` 的设备，重新运行默认命令即可补装 `dae`，无需先配置软件源。
-
-仅安装 `daed` 内核：
-
-```bash
-wget -O - https://raw.githubusercontent.com/kenzok8/openwrt-daede/refs/heads/main/scripts/install.sh | DAEDE_CORE=daed ash
-```
-
-> jsDelivr 对 `@main` 有缓存（最长约 12 小时），刚改过的脚本可能延迟生效。
-> 安装包下载默认走 `GITHUB_PROXY_PREFIX`（默认 `https://ghfast.top/`），失败会自动回落到直连 GitHub；
-> 想换加速站可以 `GITHUB_PROXY_PREFIX=https://你的加速站/ wget -O - ... | ash`。
+升级：重跑上面的命令。想在 LuCI「更新」页在线升级，先按[文档](https://kenzok8.github.io/openwrt-daede/install.html#feed)配置软件源。下载慢可换加速站：把 `ash` 换成 `GITHUB_PROXY_PREFIX=https://你的加速站/ ash`。
 
 ### 卸载
 
 ```bash
-wget -O - https://raw.githubusercontent.com/kenzok8/openwrt-daede/refs/heads/main/scripts/uninstall.sh | ash
+wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/uninstall.sh | ash
 ```
 
-## 升级
-
-两条路，选一条即可。
-
-**① 重跑安装脚本**（不用配软件源，最稳）
-
-```bash
-wget -O - https://cdn.jsdelivr.net/gh/kenzok8/openwrt-daede@main/scripts/install.sh | ash
-```
-
-**② 加软件源**，之后在 LuCI「更新」页点升级。安装并配置项目软件源后，LuCI 才能查询和升级软件包。在 OpenWrt 路由器上执行以下命令：
-
-```bash
-wget -qO- https://down.dllkids.xyz/openwrt-feed/openwrt-feed-setup.sh | sh
-```
-
-脚本自动完成：
-
-- ✅ 检测 SDK 版本（24.10 / 25.12）与处理器架构
-- ✅ 检测该架构 feed 是否存在（覆盖 `Packages.gz` / `APKINDEX.tar.gz` / `packages.adb` 三类索引），缺则回退 `all`
-- ✅ 下载对应公钥，opkg → `opkg-key add`；apk → 放入 `/etc/apk/keys/`
-- ✅ 写入/更新源配置（`customfeeds.conf` 或 `/etc/apk/repositories`），不会重复堆积
-- ✅ 执行 `opkg update` / `apk update`；该脚本只配置软件源，不安装 dae/daed
-
-当前公开的源配置脚本在 `apk update` 失败时会尝试 `--allow-untrusted`。如果出现这条警告，请先修复软件源或公钥，再使用 LuCI 在线升级；不要把放宽校验的刷新结果当成已通过签名验证。
+会卸载界面和 dae / daed 核心，默认保留配置；连配置一起删：把末尾的 `ash` 换成 `DAEDE_PURGE=1 ash`。
 
 ## 使用
 
@@ -163,39 +120,13 @@ dae / daed 用 CO-RE eBPF，运行时需要内核 BTF（`/sys/kernel/btf/vmlinux
 - 或刷带 BTF 内核的固件：**[kenzok8/imagebuilder](https://github.com/kenzok8/imagebuilder)**（在线生成，内核已开 BTF）
 
 <details>
-<summary><b>内核构建链：性能优化、可复现、广架构</b></summary>
+<summary><b>内核构建说明</b></summary>
 
-不是简单打包上游二进制，而是一条**可复现、性能优化、自托管**的源码构建链：
+- **dae 核心**：以 [olicesx](https://github.com/olicesx) 的性能 fork 为基线，合并 [daeuniverse/dae](https://github.com/daeuniverse/dae) 官方 `main`
+- **编译优化**：PGO 采样档（`ci/default.pgo`）+ Go 1.27 新内联器与 SIMD，静态链接
+- **可复现**：所有上游提交锁定在 `ci/pins.env`，源码冻结成本仓库 `dae-src` / `daed-src` 下的归档并写入 `PKG_HASH`
 
-1. **性能优化栈**（相比原版 dae 的核心差异）
-   - **dae 核心**：追 [daeuniverse/dae](https://github.com/daeuniverse/dae) 官方 `main`，装配时把 [olicesx](https://github.com/olicesx) 的性能 fork 作基线、官方 main merge 在其上（eBPF 数据面优化：连接状态合并、egress 重定向、DNS/UDP 路径优化等）。核心永远跟官方同步，又保住性能 fork
-   - **QUIC**：quic-go 基线已包含全部历史性能补丁（B-tree 节点池、GSO 发送修复等，2026-07-31 并入基线），`ci/patches/quic-go/` 目前为空、保留作未来回移植；基线 commit 与 outbound 的 go.mod 要求一致（`QUICGO_BASE_COMMIT` = `QUICGO_PERF_TIP`）
-   - **出站**：`outbound` 仍用 olicesx 的优化分支（anytls/sticky-ip 等），分叉较大暂骑上游，已镜像到 kenzok8/outbound 防删；另有 2 个自持补丁（`ci/patches/outbound/`：REALITY 客户端版本号、anytls insecure 别名）
-   - **PGO**（Profile-Guided Optimization）：内置 `ci/default.pgo` 采样档，`-pgo=auto` 让编译器按真实热点优化
-   - **Go 1.27** + `GOEXPERIMENT=newinliner,simd`（新内联器 + SIMD），静态链接、`-trimpath`
-
-2. **可复现构建**
-   - 所有上游 commit 锁定在 `ci/pins.env`（单一事实来源）
-   - 装配工作流把固定 commit 的源码冻结成**自托管 tarball**（发布在本仓库 `dae-src` / `daed-src`），并写入 `PKG_HASH`
-   - SDK 只 go-compile 这份冻结源 —— 旧 commit 永远能复现，不受上游变动影响
-
-3. **相比其他第三方 dae/daed 的优势**
-   - **更快**：性能 fork + PGO + 新 Go 优化器，不是原版 daeuniverse 直接打包
-   - **更稳**：自托管冻结源 + `PKG_HASH`，上游 force-push / 删库都不影响历史版本构建
-   - **更全**：一个 `luci-app-daede` 同时管 dae 和 daed，**热切换内核不用重装**；架构覆盖到 armv7
-   - **可追溯**：所有依赖 commit 在 `ci/pins.env` 一处锁定，装配 / 发布全自动且留痕
-
-### 外部依赖与闭合状态
-
-| 依赖 | 来源 | 状态 |
-|------|------|------|
-| **PGO 采样档** | 自采样 | ✅ **已 vendored**（`ci/default.pgo`，完全闭合） |
-| **dae 核心** | daeuniverse/dae `main` + olicesx 性能基线（装配时 merge） | ✅ **追官方 + 保性能**：核心跟官方同步，性能 fork 作冻结基线，不再受 olicesx 滞后影响 |
-| **quic-go** | 基线 + 自持补丁目录 `ci/patches/quic-go/`（目前为空） | ✅ **完全闭合**：历史性能补丁已并入基线，目录保留作未来回移植；基线已镜像，olicesx 删库无影响 |
-| **outbound** | [olicesx](https://github.com/olicesx) → 镜像 [kenzok8](https://github.com/kenzok8) | ⚠️ **半闭合**：分叉较大，暂骑上游（已镜像防删）；2 个自持补丁随装配应用 |
-| **真上游** | [daeuniverse/dae](https://github.com/daeuniverse/dae) · [daed](https://github.com/daeuniverse/daed) · dae-wing | 🔗 **主动跟随**（真源头，追它是对的） |
-
-> 设计哲学：**把易变、会删的中间层逐步内化**——PGO 已 vendored、quic-go 性能已并入基线、dae 核心改追官方 main（olicesx 性能作基线 merge）；只剩 outbound 因分叉过大暂骑上游。详见 `ci/PERF-PATCHES.md`。
+补丁与依赖来源详见 [ci/PERF-PATCHES.md](ci/PERF-PATCHES.md)。
 
 </details>
 

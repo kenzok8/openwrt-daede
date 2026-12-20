@@ -4,11 +4,10 @@ set -eu
 
 FEED_BASE_URL="https://down.dllkids.xyz/openwrt-feed/daed"
 GITHUB_API_URL="https://api.github.com/repos/kenzok8/openwrt-daede/releases/latest"
-GITHUB_PROXY_PREFIX="${GITHUB_PROXY_PREFIX:-https://ghfast.top/}"
+GITHUB_PROXY_PREFIX="${GITHUB_PROXY_PREFIX-https://gh-proxy.com/}"
 TMP_DIR="/tmp/daede-install"
 
-# Install both cores alongside the LuCI app by default so either backend is
-# available. Override with DAEDE_CORE=dae|daed|both.
+# dae|daed|both
 DAEDE_CORE="${DAEDE_CORE:-both}"
 
 # Capture each attempt so a failed curl cannot prepend a partial response to wget.
@@ -54,22 +53,21 @@ download_url() {
   esac
 }
 
-# 先走镜像、失败再直连 GitHub：加速站经常抖，单次尝试会让用户以为脚本坏了。
+# Mirrors can die at any time, so fall back to GitHub directly
 download_github_url() {
   _gh_url="$1"
   _gh_out="$2"
   download_file "$(download_url "$_gh_url")" "$_gh_out" && return 0
   if [ -n "$GITHUB_PROXY_PREFIX" ]; then
-    echo "镜像下载失败，改用直连 GitHub 重试" >&2
+    echo "加速站下载失败，改用直连 GitHub 重试" >&2
     download_file "$_gh_url" "$_gh_out"
     return $?
   fi
   return 1
 }
 
-# dae/daed hard-depend on the noarch v2ray-geoip/geosite packages, which live in
-# the aggregated feed (one level up from the daed feed). Print their URLs so we
-# install them as local files and satisfy the dep without the device's own repos.
+# dae/daed need v2ray-geoip/geosite, which the device's own repos may not have;
+# take them from our aggregated feed instead.
 resolve_geodata() {
   sdk="$1"; arch="$2"
   [ -n "$sdk" ] || return 1
@@ -120,9 +118,7 @@ detect_arch() {
     opkg print-architecture | awk '/^arch / {print $2}' | tail -n 1
     return
   fi
-  # apk --print-arch only returns the CPU family (e.g. aarch64), dropping the
-  # subtarget suffix; feed/release use the full target arch (aarch64_cortex-a53),
-  # so prefer DISTRIB_ARCH.
+  # apk --print-arch drops the subtarget (aarch64_cortex-a53 -> aarch64), so prefer DISTRIB_ARCH
   distrib_arch="$(sed -n "s/^DISTRIB_ARCH=['\"]\([^'\"]*\)['\"].*/\1/p" /etc/openwrt_release 2>/dev/null | head -n 1)"
   if [ -n "$distrib_arch" ]; then
     printf '%s\n' "$distrib_arch"
@@ -149,7 +145,6 @@ fallback_arch() {
   esac
 }
 
-# Feed base for package manifests and files.
 feed_bases() {
   printf '%s\n' "$FEED_BASE_URL"
 }
@@ -177,8 +172,7 @@ package_sdks() {
   printf '%s\n' "$sdk"
 }
 
-# Which packages to fetch, in install order (core before luci so opkg/apk can
-# resolve the luci-app-daede -> core dependency from local files).
+# Core before LuCI, so the dependency resolves from local files.
 wanted_pkgs() {
   case "$DAEDE_CORE" in
     dae)  printf 'dae\nluci-app-daede\n' ;;
@@ -309,7 +303,7 @@ resolve_from_opkg_index() {
 resolve_from_github() {
   arch="$1"
   ext="$2"
-  payload="$(fetch_text "$GITHUB_API_URL" || true)"
+  payload="$(fetch_text "$GITHUB_API_URL" || fetch_text "${GITHUB_PROXY_PREFIX}${GITHUB_API_URL}" || true)"
   if [ -z "$payload" ]; then
     echo "[WARN] GitHub API unavailable or empty: $GITHUB_API_URL" >&2
     return 1
@@ -400,7 +394,6 @@ EXT="ipk"
 
 SDK="$(detect_sdk || true)"
 
-# Try the exact arch first, then the generic fallback (e.g. cortex-a76 -> generic).
 RESOLVED_ARCH=""
 RESOLVED_SDK=""
 # Keep SDK selection limited to the detected version and the QWRT IPK exception.
@@ -442,6 +435,8 @@ fi
 
 rm -rf "$TMP_DIR"
 mkdir -p "$TMP_DIR"
+# /tmp lives in RAM
+trap 'rm -rf "$TMP_DIR"' EXIT
 
 FILES=""
 echo "$PLAN" | while IFS='|' read -r pkg url sha; do
@@ -452,7 +447,7 @@ echo "$PLAN" | while IFS='|' read -r pkg url sha; do
   verify_sha256 "$out" "$sha"
 done
 
-# The while loop above runs in a subshell (pipe), so rebuild the file list here.
+# The loop above ran in a subshell, so rebuild the list here.
 for pkg in $(wanted_pkgs); do
   FILES="$FILES $TMP_DIR/${pkg}.${EXT}"
 done
@@ -486,8 +481,7 @@ else
   echo "[WARN] vmlinux-btf not found in feed for ${GEO_SDK:-?}/${RESOLVED_ARCH}; install may fail on the BTF dependency."
 fi
 
-# Refresh the device's own package index first so kmod-* / geodata deps resolve;
-# failure is non-fatal (deps may already be cached or reachable).
+# Non-fatal: deps may already be cached or reachable.
 if [ "$PM" = "opkg" ]; then
   opkg update || echo "[WARN] opkg update failed, dependency resolution may break"
 else
@@ -505,10 +499,8 @@ else
   apk add --allow-untrusted --force-non-repository $FILES || _install_rc=$?
 fi
 
-# opkg/apk can exit 0 yet skip the core package on a dependency hiccup (issue #30),
-# or exit non-zero on an unrelated package conflict (e.g. argon i18n file
-# ownership) while the core actually landed. Judge by the core binary, not the
-# exit code alone.
+# opkg/apk can exit 0 without the core (issue #30), or fail on an unrelated conflict
+# while the core landed, so judge by the binary.
 core_missing=0
 case "$DAEDE_CORE" in
   daed|both) [ -x /usr/bin/daed ] || core_missing=1 ;;
@@ -536,7 +528,6 @@ fi
 echo "Install complete."
 echo "[INFO] This one-click installer does not add a persistent package feed."
 echo "[INFO] LuCI online upgrades require a configured, signed daede feed."
-echo "[INFO] See https://github.com/kenzok8/openwrt-daede#release-%E6%89%8B%E5%8A%A8%E5%AE%89%E8%A3%85"
+echo "[INFO] See https://kenzok8.github.io/openwrt-daede/install.html#feed"
 
-# Supply kernel BTF if the firmware ships none, else dae/daed eBPF won't load.
 ensure_btf "$PM" "$RESOLVED_ARCH" || true
